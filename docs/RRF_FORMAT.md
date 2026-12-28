@@ -130,7 +130,7 @@ in-memory object base address the original loader added them to).
   `SORT_XSMALL`/`SORT_YSMALL`/`SORT_ZSMALL` constants also used in `Tank.c`): the 8
   directions are the 8 **octants of 3D space** — block index is a 3-bit code built from
   the sign of the view direction's local X/Y/Z components
-  (`listNo = (Xneg?1:0)|(Yneg?2:0)|(Zneg?4:0)`). The renderer only *selects* among the 8
+  (add 1 when X is negative, 2 when Y is, 4 when Z is). The renderer only *selects* among the 8
   pre-baked blocks for the current camera direction at runtime (`rrDefineSortlist()`); it
   never computes an ordering itself. **A working, buildable recipe is confirmed**: block
   index bit 0/1/2 encodes that axis's sort-direction sign (1=positive, 0=negative), and
@@ -262,19 +262,16 @@ the real id is `id-2048`.
 ### The all-zero-corner case is the normal case, and it needs BOTH halves
 
 > **Corrected 2026-12-28 (v0.62.0).** Where the crop starts: `textureOfset` bits 16-30 hold one number: the 16px tile it starts at, counted along the rows of the entry (`y * tiles_per_row + x`). Mask off bit 31 first.
-> See `crop_origin()`. The bit positions in the C snippet below describe ObjEdit's query word, not the file, and the
+> See `crop_origin()`. The bit positions in the list below describe ObjEdit's query word, not the file, and the
 > "UNRESOLVED" section after it was written before this was known.
 
 Essentially every real face stores `(0,0)` in all four corner fields - a real Italy
 Tiger has **4,785 of 4,785** faces like that. Such a face's crop rectangle comes from
-`rrUsedSelection()`'s own fallback branch:
+`rrUsedSelection()`'s own fallback branch. In words, everything counted in 16px steps:
 
-```c
-SizeX  = ((TexInfo2 >> 4) + 1)*16;      // size,   from materialInfo bits 8-15
-SizeY  = ((TexInfo2 & 0xf) + 1)*16;
-StartX = ((TexInfo >> 20) & 0xf) * 16;  // ORIGIN, from textureOfset bits 20-23
-StartY = ((TexInfo >> 16) & 0xf) * 16;  //         and bits 16-19
-```
+- **Size** comes from `materialInfo` bits 8-15: one 4-bit number for the width and one for the
+  height, each stored one less than the real count.
+- **Start** comes from the query word: bits 20-23 for across, bits 16-19 for down.
 
 **Reading the size but not the origin is the single most damaging mistake possible
 here**, and this importer made it for a long time. It is invisible while each face has
@@ -285,8 +282,7 @@ top-left corner at a different size, which is exactly the overlapping-patchwork
 appearance users reported as "jumbled textures".
 
 Faces that *do* carry explicit corners use the other branch, where each stored value is
-one less than the real one (`if(SizeX != 0) SizeX++`), matching how `rrSetTexture()`
-writes them (`xSize = sx - 1`).
+one less than the real one and zero means zero, matching how `rrSetTexture()` writes them.
 
 
 ## UNRESOLVED: how a face's texture coordinates are actually derived

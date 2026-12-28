@@ -4,13 +4,12 @@ diff them against what the file bytes say.
 rrGetMaterialSelection() -> rrGetSelection() (Rrdwire.c:~860) computes, for a selected
 face, exactly the values this project has been arguing about:
 
-    xOfset     = (textureOfset >> 24) & 0xf
-    yOfset     = (textureOfset >> 28) & 0xf
-    *tInfo     = finalID | (yOfset << 28) | (xOfset << 24)
-    *tInfo2    = (materialInfo & 0xff00) >> 8
-    uvFace->v1 = v1 >> 16   (and v2, v3, v4 = textureHalf >> 16)
+  - the crop's start: across from textureOfset bits 24-27, down from bits 28-31
+  - tInfo: that start again, in the same bits, with the texture's final id below it
+  - tInfo2: the crop's size, from materialInfo bits 8-15
+  - uvFace: the upper 16 bits of v1, v2, v3 and textureHalf
 
-None of that needs a texture library loaded (only finalID does), so this runs on a bare
+None of that needs a texture library loaded (only the final id does), so this runs on a bare
 init. Read-only: the model is a copy and nothing is saved.
 
 Usage: step4_oracle.py <model.rrf> [max_faces_per_part]

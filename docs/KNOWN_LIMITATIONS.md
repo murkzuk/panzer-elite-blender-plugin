@@ -160,13 +160,15 @@ Snapping to rectangles (v0.54.0) was necessary but not sufficient: ObjEdit still
 The source answered it. `rrSetTexture()` (Rrdwire.c) packs a face's crop as **origin and
 size**:
 
-```c
-xStart = X - 1 (when X != 0);   xSize = sx - 1
-v1 = idx | (yStart<<24) | (xSize <<16)
-v2 = idx | (yStart<<24) | (xStart<<16)
-v3 = idx | (ySize <<24) | (xStart<<16)
-textureHalf = idx | (ySize<<24) | (xSize<<16)     [quads]
-```
+| Field | Its high byte | The byte below it |
+|---|---|---|
+| `v1` | where the crop starts, down | how wide it is |
+| `v2` | where it starts, down | where it starts, across |
+| `v3` | how tall it is | where it starts, across |
+| `textureHalf` (quads only) | how tall it is | how wide it is |
+
+Each is stored one less than the real number, except that a start of 0 stays 0. The low 16
+bits of every field are still the vertex number.
 
 and `rrUsedSelection()` reads it straight back that way. **Both writers in this add-on
 packed positions instead** - `patch_face_corners()` put `max_x`, the right edge, into v1
@@ -352,11 +354,9 @@ Two of my own checks had been giving false comfort:
 The corners were never the problem. `rrSetTexture()` writes a face's crop into **three**
 places, and the private-skin writer only touched one:
 
-```c
-inf |= (((sx>>4)-1)<<8) | (((sy>>4)-1)<<12);   // materialInfo crop, 16px units
-viewF[v].textureOfset = texture;                // carries (orgY<<28)|(orgX<<24)
-viewF[v].v1 = ... (yStart<<24)|(xSize<<16);     // the corner fields
-```
+1. **`materialInfo`** holds the crop's size, counted in 16px steps less one.
+2. **`textureOfset`** holds where the crop starts, as well as the texture's id.
+3. **The corner fields** hold the start and size again, in pixels.
 
 `materialInfo` still held the **original model's** crop. Measured across all 141 faces of a
 merged Psw222: explicit corners said `start(2,2) size 60x44` while materialInfo+origin said

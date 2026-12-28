@@ -93,9 +93,8 @@ but entries can go stale: the authoritative current state is the
 
   A face's `textureOfset` carries more than an id: bits 0-11 are the part id, 12-15 the
   library slot, and **bits 16-23 are the crop origin within the entry, in 16px units**.
-  `rrUsedSelection()` (Rrdwire.c) spells the all-zero-corner fallback out exactly:
-  `StartX = ((TexInfo>>20)&0xf)*16; StartY = ((TexInfo>>16)&0xf)*16`, with the size from
-  materialInfo. This importer read the size and assumed the origin was always (0,0).
+  `rrUsedSelection()` (Rrdwire.c) spells the all-zero-corner fallback out exactly: bits 20-23
+  for across and 16-19 for down, in 16px steps, with the size from materialInfo. This importer read the size and assumed the origin was always (0,0).
 
   That is invisible while each face has its own entry and catastrophic once faces share
   one. On a real Italy Tiger **all 4,785 faces use the all-zero-corner path, and 4,256 of
@@ -260,8 +259,7 @@ but entries can go stale: the authoritative current state is the
   The important part is what NOT to do. Only **32.9%** of 1,656 real parts have a box
   matching their own mesh extent; whole-vehicle and own-plus-children both explain **0%**.
   The other 67% were set deliberately via Gen/Rotate/MatchParent/MatchMain/MatchTurret,
-  and `object.c` treats a non-matching box as intentional ("the maker has a specific size
-  in mind"). So the writer regenerates only when the stored box provably still matches the
+  and `object.c` treats a non-matching box as one its maker chose on purpose. So the writer regenerates only when the stored box provably still matches the
   old geometry, and otherwise preserves it and warns that it no longer contains the mesh.
   Verified on a real extrude: 88Pak43 part 0 has a hand-set box, and the warning fired.
 
@@ -331,7 +329,7 @@ but entries can go stale: the authoritative current state is the
 
   | Lost | Detail |
   |---|---|
-  | `maxVertex` / `maxAllVertex` | never updated. `Scene.c` shows these size the real per-actor vertex buffers (`vCount=obj->maxAllVertex`, carved per part by `maxVertex`), so growing a part wrote into the next part's slice |
+  | `maxVertex` / `maxAllVertex` | never updated. `Scene.c` shows these size the real per-actor vertex buffers (the whole buffer from `maxAllVertex`, each part's share from `maxVertex`), so growing a part wrote into the next part's slice |
   | `materialInfo` | hardcoded to `0x9`/`0x19` - 29 distinct real values on one hull collapsed to 2, and every per-face crop size to 16x16 |
   | face/vertex normals | zero-filled. Real entries are 16.16 unit vectors (measured \|v\|=1.0000) and the engine reads them |
   | `textureHalf` on triangles | forced to 0, while 10 real triangles store 1 |
@@ -652,7 +650,7 @@ but entries can go stale: the authoritative current state is the
     byte-exact (per-block exact match ~7-19%, vs. ~1% random-chance baseline).
   - **`attribVList`**: confirmed in `Rrdwire.c` (the same face-subdivision function
     RRF_FORMAT.md's own corner-encoding facts came from) - it's read per-corner-vertex and
-    passed through `rrCalcAttribList(sx,sy,va1,va2,va3,va4,newAttribVList)`, interpolated
+    passed through `rrCalcAttribList()`, interpolated
     across a new subdivision grid exactly like vertex position/normal in the same function.
     A genuine interpolatable per-vertex value tied to a face-splitting/tessellation
     feature, not a flag - Phase 2 preserves existing values and zero-fills new ones without

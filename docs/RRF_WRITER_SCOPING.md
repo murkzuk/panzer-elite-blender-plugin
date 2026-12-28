@@ -73,22 +73,14 @@ already fully documented.
   `SORT_ZSMALL`/`SORT_XBIG`/`SORT_YBIG`/`SORT_ZBIG` constants in `Headers\SCENE.H`, also
   independently defined in `rrobjpex\Tank.c`):
 
-  ```c
-  int32 rrDirectionToSortListNo(int32 dirFlag)
-  {
-     int32 listNo=0;
-     if(dirFlag&SORT_XSMALL) listNo|=1;
-     if(dirFlag&SORT_YSMALL) listNo|=2;
-     if(dirFlag&SORT_ZSMALL) listNo|=4;
-     return(listNo);
-  }
-  ```
+  In words: the list number starts at 0. Add 1 if the direction is flagged small in X, 2 if
+  small in Y, and 4 if small in Z.
 
   The 8 blocks are **the 8 octants of 3D space**: block index = a 3-bit code built from
   the sign of the camera/view direction's X, Y, and Z components *in the part's own local
   space* (bit 0 = X negative, bit 1 = Y negative, bit 2 = Z negative — derived from
   `rrCalcSortDirection()`'s `mat`-transformed axis projections). At render time,
-  `rrDefineSortlist()` just picks `sortListBasis + sortInfo*maxFaces` — i.e. it selects
+  `rrDefineSortlist()` just steps along to the chosen block — i.e. it selects
   which of the file's 8 *already-baked* orderings to use for the current camera direction;
   it does **not** compute the ordering itself at runtime. That per-octant baking is exactly
   what a writer has to reproduce.
@@ -98,7 +90,7 @@ already fully documented.
   (`PantherG.RRF`/`Pz4H.RRF` hulls) and found (1) every one of the 8 blocks is a clean,
   valid permutation of `0..faceCount-1` (no stray/flagged values, e.g. no bit-15-tagged
   "skip this face" entries in any real file checked, even though `Rrdwire.c`'s render loop
-  has a `faceOrderList[faceNo]&0x8000` skip check — that mechanism, if real, is either
+  skips any entry whose top bit is set — that mechanism, if real, is either
   runtime-only or simply unused in every real shipped file this project has access to);
   and (2) sorting each part's own face centroids by depth along the corresponding octant's
   diagonal direction (the 8 `(±1,±1,±1)`-normalized vectors) correlates strongly with the
@@ -139,17 +131,11 @@ already fully documented.
   the function that subdivides ("splits") one face into a finer `sx × sy` grid — the same
   routine RRF_FORMAT.md's own corner-encoding facts came from:
 
-  ```c
-  va1=obj->partArray[splitObjNo].meshArray[0].attribVList[v1];
-  va2=obj->partArray[splitObjNo].meshArray[0].attribVList[v2];
-  va3=obj->partArray[splitObjNo].meshArray[0].attribVList[v3];
-  va4=obj->partArray[splitObjNo].meshArray[0].attribVList[v4];
-  rrCalcAttribList(sx,sy,va1,va2,va3,va4,newAttribVList);
-  ```
+  In words: it looks up the `attribVList` value of each of the face's four corners, then hands
+  the four to `rrCalcAttribList()`, which fills in a value for every point of the new grid.
 
   This mirrors exactly how the same function interpolates vertex *positions*
-  (`rrCalc3DArrays(... vList, newVertexList)`) and *normals*
-  (`rrCalc3DArrays(... vNormList, newVertexNormList)`) across the new subdivision grid —
+  and *normals* (both through `rrCalc3DArrays()`) across the new subdivision grid —
   i.e. `attribVList` is a genuine **interpolatable per-vertex numeric value**, smoothly
   blended across a face split exactly like position/normal, not a discrete flag/bitmask.
   This is consistent with the real value patterns already observed (e.g. one part's unique

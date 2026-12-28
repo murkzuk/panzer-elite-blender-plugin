@@ -52,8 +52,8 @@ this needs a 32-bit host.
    face's id is not found in `rrTextLibPartIDs`, which only those calls fill.
 6. **Query**: build an `rrSelInfo` array (layout known: `TSelectInfo` = 4 x Longint, from
    `ViewUnit.pas` - mode, objNo, idNo, textureId) and call `rrGetUsedSelection`, reading
-   back the `rrUVFace` it fills. Signature is in `Rrdwire.c`:
-   `rrUsedSelection(int32 *count, rrSelInfo *list, int32 TexInfo, int32 TexInfo2, rrUVFace *uvFace)`.
+   back the `rrUVFace` it fills. It takes five things (see `Rrdwire.c`): a pointer to the count, a
+   pointer to the list, the two texture words, and a pointer to the `rrUVFace`.
 7. **Diff** the returned rectangles against what `io_import_rrf.py` computes for the same
    faces. Any disagreement is the bug, expressed as numbers rather than a visual guess.
 

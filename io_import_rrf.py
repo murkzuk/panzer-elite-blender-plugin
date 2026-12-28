@@ -79,12 +79,11 @@ ATLAS_HEIGHT = 4096
 #
 # CORRECTED 2026-08-12 from the real engine source, replacing an earlier empirically-
 # fitted 0.14. `RRF object hex/object.c` (Alan Barber's own PE-X collision-box code)
-# states it outright, in a comment on the pad it applies to a landscape object's box:
-#
-#     // 0x21800/0x400000 = .327148 meters in RRF vertex position
+# states it outright: a note on the pad it applies to a landscape object's box gives the
+# same distance both as a raw vertex number and in metres (about 0.327).
 #
 # Decoded: 0x21800 = 137216 raw, which in this format's 16.16 fixed point (RRF_FORMAT.md)
-# is 137216/65536 = 2.09375 units. The quoted 0.3271484375 m / 2.09375 units =
+# is 137216/65536 = 2.09375 units. The stated 0.3271484375 m / 2.09375 units =
 # 0.15625 m per unit exactly - equivalently meters = raw * 10 / 0x400000, i.e. a clean
 # 64 units = 10 meters. The comment's own metre figure reproduces to the last digit, so
 # this is an exact engine constant, not a fit.
@@ -140,7 +139,7 @@ def float_to_fixed(value):
 
 def _corner_xy(raw_field):
     """UV pixel offset within the assigned texture part, packed into the upper 16 bits of
-    v1/v2/v3/textureHalf (confirmed in Rrdwire.c rrSetTexture: (yStart<<24)|(xSize<<16) etc.)."""
+    v1/v2/v3/textureHalf: y in the top byte, x in the one below (confirmed in Rrdwire.c rrSetTexture)."""
     upper = (raw_field >> 16) & 0xFFFF
     x = upper & 0xFF
     y = (upper >> 8) & 0xFF
@@ -269,7 +268,7 @@ def read_tlb_library(filepath):
 # 256 entries of 4 bytes, and the remaining 1024 are zero in every real library checked
 # (20/20). Byte order is [R, G, B, 0] - the REVERSE of a BMP palette's [B, G, R, 0].
 # Both facts come from the engine itself: rrSendTexturePal() takes 256*4 bytes and
-# unpacks them as red = (uint8)pal[i], green = pal[i]>>8, blue = pal[i]>>16, and a real
+# takes red from the lowest byte of each entry, then green, then blue, and a real
 # Normandy1.TLB/BMP pair matches entry for entry under that swap.
 TLB_PALETTE_SIZE = 2048
 TLB_PALETTE_ENTRIES = 256
@@ -1925,8 +1924,7 @@ def _read_mesh_lod0(data, mesh_off):
             # every distinct materialInfo value on that same part (always <= the entry's
             # own allocated size, in clean 16px multiples - consistent with one entry often
             # being shared by several faces, each using its own smaller sub-tile of it).
-            # Also confirmed against the real engine source (Rrdwire.c rrUsedSelection()):
-            # FSizeX=(((materialInfo&0xf00)>>8)+1)*16, FSizeY=(((materialInfo&0xf000)>>12)+1)*16.
+            # Also confirmed against the real engine source (Rrdwire.c rrUsedSelection()).
             crop_size_x = (((materialInfo & 0x0F00) >> 8) + 1) * 16
             crop_size_y = (((materialInfo & 0xF000) >> 12) + 1) * 16
             # ...and where inside the entry that crop STARTS. That needs the entry's width, so the
@@ -2155,11 +2153,11 @@ def patch_face_corners(data, part_index, lod, face_index, min_x, min_y, max_x, m
     def _pack(field, x, y):
         return (field & 0xFFFF) | (y << 24) | (x << 16)
 
-    # ORIGIN + SIZE, not four positions. rrSetTexture() (Rrdwire.c) writes
-    #   xStart = X-1 (when X != 0), xSize = sx-1
-    #   v1 = (yStart<<24)|(xSize <<16)      v2 = (yStart<<24)|(xStart<<16)
-    #   v3 = (ySize <<24)|(xStart<<16)      textureHalf = (ySize<<24)|(xSize<<16)
-    # and rrUsedSelection() reads it straight back that way. Packing the right edge
+    # ORIGIN + SIZE, not four positions. rrSetTexture() (Rrdwire.c) gives each field two of
+    # them, y byte above x byte, each one less than the real number (a start of 0 stays 0):
+    #   v1 has start y and width; v2 has start y and start x;
+    #   v3 has height and start x; textureHalf has height and width.
+    # rrUsedSelection() reads it straight back that way. Packing the right edge
     # (max_x) into v1 - which this function used to do - hands the engine a coordinate
     # where it expects a width, so a 50px face at x=200 claims a 200px crop and smears.
     # The two only coincide when a face starts at x=0, which is why it sometimes looked
@@ -2475,8 +2473,7 @@ def read_sort_list(data, part_index, lod=0):
     """Reads a part's 8 sortList blocks as lists of raw uint16 entries.
 
     Entries are NOT plain face indices: bit 15 (0x8000) is a "skip this face" flag the
-    real draw loop tests before using the rest as an index (Rrdraw.c: `if(
-    faceOrderList[faceNo]&0x8000 ) continue;`). Raw values are returned with the flag
+    real draw loop (Rrdraw.c) tests before using the rest as an index. Raw values are returned with the flag
     intact so it can be carried through rather than silently dropped."""
     mesh_off = _mesh_record_offset(part_index, lod)
     faceCount, = struct.unpack_from("<I", data, mesh_off + 4)
@@ -2703,9 +2700,8 @@ def part_bounding_is_generated(data, part_index, vertices):
     """True if the part's stored box is exactly what rrDoGenBounding() would produce for
     `vertices` - i.e. it was auto-generated from the mesh and nothing has customised it.
 
-    This distinction is the engine's own, not an invention: object.c notes that if the
-    box "does not match the extents of the model, then we can assume that the maker has
-    a specific size in mind", and treats such a box as deliberate. Regenerating one of
+    This distinction is the engine's own, not an invention: object.c takes a
+    box that does not fit the model to be one its maker chose on purpose. Regenerating one of
     those would silently discard a real authoring decision."""
     try:
         expected = compute_part_bounding(vertices)
@@ -2917,8 +2913,8 @@ def rebuild_part_mesh_region(data, part_index, new_vertices, new_faces, new_text
     # to an rrf, you must also adjust the bounding box" - and a stale box no longer
     # contains the mesh after geometry changes. But it is only regenerated when the
     # stored box still matches what rrDoGenBounding() would produce for the OLD geometry:
-    # object.c treats a box that does not match the model's extents as deliberate ("the
-    # maker has a specific size in mind"), so a customised one is left alone.
+    # object.c treats a box that does not match the model's extents as one its
+    # maker chose on purpose, so a customised one is left alone.
     if update_bounding and new_vertices and bounding_was_generated:
         patch_part_bounding(data, part_index, new_vertices)
 
@@ -3326,19 +3322,17 @@ def build_blender_objects(parts, collection, root_name, slot_sources=None, rrf_f
                             # Explicit corners are NOT four literal positions - they are a
                             # mix of origin and SIZE, written by rrSetTexture() (Rrdwire.c)
                             # into the UPPER 16 bits of each field, the low 16 being the
-                            # vertex index:
-                            #   v1 = idx | (yStart<<24) | (xSize <<16)
-                            #   v2 = idx | (yStart<<24) | (xStart<<16)
-                            #   v3 = idx | (ySize <<24) | (xStart<<16)
-                            #   textureHalf = idx | (ySize<<24) | (xSize<<16)   [quads]
-                            # rrUsedSelection() reads these back as v1 & 0xFF etc. only
-                            # because its uvFace argument is already the >>16 form (see
-                            # rrGetSelection: uvFace->v1 = viewF[v].v1 >> 16) - do not
-                            # read the file's low bytes, which are vertex indices.
+                            # vertex index. y byte above x byte:
+                            #   v1 has start y and width; v2 has start y and start x;
+                            #   v3 has height and start x; textureHalf has height and
+                            #   width (quads).
+                            # rrUsedSelection() reads them from the low bytes only because
+                            # rrGetSelection() has already shifted them down - do not read
+                            # the file's low bytes, which are vertex indices.
                             # _corner_xy() applies that >>16/>>24 shift, so the indices
                             # below land on the right values.
                             # Each is incremented when non-zero, matching how rrSetTexture()
-                            # writes them (xStart = X-1, xSize = sx-1). Treating v1.x as a
+                            # writes them, one less than the real number. Treating v1.x as a
                             # right-edge coordinate - which this importer did - puts the
                             # crop in the wrong place for every face that carries real
                             # corner data, and 69.9% of all textured faces on a real
@@ -4935,7 +4929,7 @@ def validate_rrf(filepath):
     hypothetical:
 
     - maxAllVertex below the sum of vertex counts: Scene.c sizes the per-actor vertex
-      buffers from it (vCount = obj->maxAllVertex), so too small means the transform
+      buffers from it, so too small means the transform
       writes past the allocation.
     - a part's maxVertex below its own vertexCount: the same buffer is carved up per part
       by maxVertex, so the part writes into the next part's slice.
@@ -4984,8 +4978,7 @@ def validate_rrf(filepath):
         # sortList blocks must be permutations (the low 15 bits are the face index; bit 15
         # is the engine's own "skip this face" flag).
         # Two genuinely different failures here, worth separating: an entry pointing PAST
-        # faceCount makes the draw loop index outside the face array
-        # (ptrFaces[faceOrderList[faceNo]] in Rrdraw.c), while duplicates/omissions stay
+        # faceCount makes the draw loop (Rrdraw.c) index outside the face array, while duplicates/omissions stay
         # in bounds and merely draw some faces twice and others never. Real shipped
         # content contains both - typically models whose faces were deleted without the
         # sortList being fully repaired - so calling everything an ERROR would cry wolf.
