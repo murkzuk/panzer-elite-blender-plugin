@@ -130,7 +130,7 @@ callers who explicitly want a depth-ordered guess.
   extent and 0% match own-plus-children. The remaining 67% were set deliberately through
   ObjEdit's Gen/Rotate/MatchParent/MatchMain/MatchTurret tools (`rrDoMatchBounding` copies
   a box from another part with an offset), and `object.c` says as much - a box that does
-  not match the model's extents means "the maker has a specific size in mind".
+  not match the model's extents is taken as a size its maker chose on purpose.
 
   So the writer regenerates a box only when it provably still matches what
   `rrDoGenBounding()` would produce for the old geometry, and otherwise preserves it and

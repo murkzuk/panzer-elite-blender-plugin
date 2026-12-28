@@ -4,11 +4,11 @@ Each stage prints BEFORE and AFTER so that if the process dies we know exactly w
 call killed it. Read-only: nothing is written, and the model is a copy.
 
 Stage order follows rrobjpex.c:
-  rrInitRender()      -> rrInitRenderSystem(WIN_SYSTEM,"") : reads Setting.HAL, then
-                         InitHalProcs("OBJHALX5.DLL"). Returns early if Setting.HAL is
+  rrInitRender()      -> starts the render system in a window: reads Setting.HAL, then
+                         loads OBJHALX5.DLL. Returns early if Setting.HAL is
                          missing, so this is safe to attempt.
   rrSetRenderSize()   -> may be needed before anything allocates buffers.
-  rrLoadGameMesh(p)   -> loadTank(testScene, name); sets actTank[0], which every
+  rrLoadGameMesh(p)   -> loads the model into the test scene as actTank[0], which every
                          selection query requires.
 """
 import ctypes

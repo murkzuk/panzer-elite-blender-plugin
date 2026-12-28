@@ -48,8 +48,8 @@ express slots 16-31. A real Tiger1 has 289 faces in slot 16 against a 16-slot RR
 
 - Atlas bitmap is always **256 x 4096**.
 - An entry occupies `(posX*16, posY*16)` with size `(sizeX, sizeY)`, **top-down**.
-  From `ImageLibUnit.pas`: `startX := posX*16; startY := posY*16;` then reading
-  `Picture.Bitmap.canvas.pixels[startX+x, startY+y]`.
+  `ImageLibUnit.pas` does the same: it turns the tile position into pixels, then reads the
+  picture from there.
 - Each entry is uploaded to the renderer as its **own texture** (`rrSendTexturePart` ->
   `halSendTextureBMP`), decomposed into 16x16 blocks. So per-face UVs are relative to the
   entry, not the whole atlas.
@@ -73,9 +73,9 @@ Measured on `Italy_Obj/Tiger1.RRF` (4,785 textured faces):
 - **`attribVList` is 96.6% zero** - not carrying UVs either.
 - 4,256 faces reference **two** entries with near-identical size and origin.
 - `materialInfo` bits 8-15 give a crop size (`((nibble)+1)*16`), per `rrSetTexture()`:
-  `inf |= (((sx>>4)-1)<<8) | (((sy>>4)-1)<<12)`.
-- `rrUsedSelection()`'s all-zero branch reads:
-  `SizeX=((TexInfo2>>4)+1)*16; StartX=((TexInfo>>20)&0xf)*16; StartY=((TexInfo>>16)&0xf)*16`.
+  width in bits 8-11, height in bits 12-15.
+- `rrUsedSelection()`'s all-zero branch takes the size from those bits, and the start from bits
+  20-23 (across) and 16-19 (down) of its query word.
 
 **Why the obvious reading is wrong**: entry 74 of `Italy1` is 32x128 at atlas (128,768),
 yet faces claim a 64x48 crop at origin (64,0) - predicting atlas x 192-240, entirely
@@ -132,15 +132,14 @@ be one of the all-zero models - which is why it looked like the normal case.
 
 ### 2. The four corner fields are a mix of ORIGIN and SIZE
 
-`rrUsedSelection()` reads them as:
+`rrUsedSelection()` takes them from two of the fields:
 
-```c
-StartX = uvFace->v3 & 0xFF;            SizeX = uvFace->v1 & 0xFF;
-StartY = (uvFace->v1 & 0xFF00) >> 8;   SizeY = (uvFace->v3 & 0xFF00) >> 8;
-// each incremented when non-zero
-```
+| Field | Its x byte | Its y byte |
+|---|---|---|
+| `v1` | how wide the crop is | where it starts, down |
+| `v3` | where it starts, across | how tall it is |
 
-matching how `rrSetTexture()` writes them (`xStart = X-1`, `xSize = sx-1`). So `v1.x` is a
+One is added to each unless it is zero, because `rrSetTexture()` stores them one less. So `v1.x` is a
 **size**, not a right-edge coordinate. This importer treated all four fields as literal
 corner positions, which puts the crop in the wrong place on every face carrying real
 corner data - i.e. on the 69.9% majority.
@@ -170,33 +169,23 @@ section above for the all-zero-corner case.
 
 ### The stored layout
 
-A face's `textureOfset` is written by `rrSetTextureSelection()` as
+`rrSetTextureSelection()` packs the crop's start into the top byte of `textureOfset`, above the
+texture's own id. `rrGetSelection()` takes it back out the same way.
 
-```c
-texture = rrTextLibPartIDHALStarts[i] | (orgY<<28) | (orgX<<24);
-```
-
-and read back by `rrGetSelection()` as
-
-```c
-xOfset = (textureOfset>>24)&0xf;
-yOfset = (textureOfset>>28)&0xf;
-```
-
-so **in memory** the crop origin is at bits 24-27 (X) and 28-31 (Y), in 16px units.
+So **in memory** the crop origin is at bits 24-27 (X) and 28-31 (Y), in 16px units.
 
 > **Corrected 2026-12-28 (v0.62.0): the FILE is different.** On disk `textureOfset` bits 16-30 hold one number: the 16px tile it starts at, counted along the rows of the entry (`y * tiles_per_row + x`).
 > The engine turns that into the form above when it loads the model (`rrSetTextOfsetToPointer`, Rrdwire.c). So the table below
 > only shows that bits 24-30 are always 0 on disk, which is why that reading "fits". The caveat under it was right to be wary.
 
 **Bit 31 is the "is textured" flag**, so only bits 28-30 actually carry Y. The engine's
-own `>>28 & 0xf` swallows that flag and reports a bogus `yOfset` of 8 for every textured
+own read of all four top bits swallows that flag and reports a bogus `yOfset` of 8 for every textured
 face. Harmless inside ObjEdit; must not be copied.
 
 ### Where the old reading came from
 
-`rrUsedSelection()`'s all-zero branch really does read `((TexInfo>>20)&0xf)*16`. But
-`TexInfo` there is the **selection query word built by ObjEdit's UI**, not the face's
+`rrUsedSelection()`'s all-zero branch really does read bits 20-23. But the
+word it reads is the **selection query word built by ObjEdit's UI**, not the face's
 stored `textureOfset`. Two different packings; this project conflated them. The same
 conflation made the v0.42.0 explicit-corner comment cite the wrong variant (the code was
 right, because `_corner_xy()` already applies the `>>16`/`>>24` shift).
@@ -310,9 +299,9 @@ order *is* the orientation.
   all 396.
 - **(WRONG, see the correction of 2026-12-28 above: this is the right reading. Bit 31 had been left in the number.)**
   **textureOfset bits 16-31 as a linear tile index**, per rrSetTextureSelection()'s own
-  commented-out original (`ofset/(sizeX>>4)`, `ofset%(sizeX>>4)`). Tried in both axis
+  commented-out first version (divide by the tiles per row, and take the remainder). Tried in both axis
   orders: **far worse** than origin (0,0) - road wheels and hull markings vanish. The
-  engine comments it out as "error with chris tracks", so the shipped renderer does not
+  engine has it commented out, with a note about a fault on someone's tracks, so the shipped renderer does not
   use it either. The value is still parsed and carried in `face_crop_size[4]`, unused.
 
 ### The cause
@@ -414,8 +403,8 @@ confirmed good in ObjEdit (`Sdkfz184`, Italy `Tiger1`).
 
 **This retires the "69.9% of faces are explicit" figure.** That number came solely from
 the `Panzer Elite Ostpak3` tree, which the user confirms is full of models broken in
-ObjEdit itself. Explicit corners are the *newer* scheme - `rrSetTexture()` notes "now
-sending full pixel location, not 16 chunk blocks" - written by later PEx ObjEdit builds,
+ObjEdit itself. Explicit corners are the *newer* scheme - `rrSetTexture()` notes that
+it now sends exact pixels rather than 16px steps - written by later PEx ObjEdit builds,
 and in practice they appear only on half-finished Ostpak3 models.
 
 ### Consequences

@@ -210,14 +210,11 @@ should now be a small handful of faces at most, not a systematic gap.
 `rrReNumTLB()` in `rrobjpex.c` shows how the engine really decodes a face's
 `textureOfset`:
 
-```c
-ActTLB = (textureOfset >> 12) & 0xf;    // library slot, bits 12-15
-TexNum =  textureOfset & 0xfff;         // part id within that library, bits 0-11
-if (TexNum > 2047) { ActTLB += 16; TexNum -= 2048; }   // slots 16-31
-```
+- **Bits 12-15** are the library slot.
+- **Bits 0-11** are the part id within that library.
+- **If the part id is above 2047**, 16 is added to the slot and 2048 taken off the id.
 
-That last line is a **32-library extension**: when the 12-bit part number exceeds 2047,
-the real slot is `slot + 16` and the real part id is `TexNum - 2048`. Resolving with
+That last rule is a **32-library extension**: it is how slots 16-31 are reached. Resolving with
 `texture_id % 4096` alone returns the un-adjusted number and finds nothing.
 
 This is not a rare corner. **22.8% of textured faces across a real install (82,109 of
@@ -401,12 +398,7 @@ models (Psw222 and PantherG still rendered; M3 did not).
 The check is ObjEdit's own, in `ImageLibUnit.pas`, and it inspects a **loaded library's
 entries**, not the `.RRI`:
 
-```pascal
-if libList[libCount].libParts[i].id and (MAX_PARTS-1) > MAX_LIB_PARTS - 1 then
-   Application.MessageBox('Texture ID Too High!', 'ERROR', MB_OK );
-```
-
-i.e. it fires when any loaded library holds an entry with `(id mod 4096) > 2047`.
+It fires when any loaded library holds an entry with `(id mod 4096) > 2047`.
 
 **Cause: writing the whole theatre set made ObjEdit load libraries the model does not
 need.** No stock Normandy library trips the check - but ObjEdit resolves the `.RRI`
@@ -515,36 +507,19 @@ Every slot-1 (US Sherman) model failed in ObjEdit while every slot-0 (German) mo
 rendered perfectly. Five hypotheses were tried and all five were wrong: whole-set .RRI,
 relative-vs-absolute paths, a slot gap, missing ids, and the 8-vs-32-library .RRI variant.
 
-`ImageLibUnit.pas` ends it:
+`ImageLibUnit.pas` ends it. Its `ChangeFilename` routine finds the last backslash in a path,
+throws away everything before it, and puts `texture` in front of what is left. So any path to
+`Normandy2.tlb` becomes `texture\Normandy2.tlb`.
 
-```pascal
-function TImageLibForm.ChangeFilename(name : string) : string;
-begin
-     nStr := 'texture';
-     for i := len downto 1 do
-          if name[i] = '\' then break;      // last backslash
-     if i = 0 then i := len + 1;
-     while i <= len do
-     begin
-          nStr := nStr + copy(name,i,1);    // append only the filename
-          i := i+1;
-     end;
-     result := nStr;                        // -> "texture\Normandy2.tlb"
-end;
-```
-
-and `OEMainUnit.pas` calls it on every name read from the .RRI:
-
-```pascal
-LibWin.LoadLib(libWin.changeFilename(string(textLibName)), i);
-```
+`OEMainUnit.pas` does that to every name it reads from the .RRI, then loads the result into the
+matching slot.
 
 **The path in an .RRI is discarded.** Only the basename survives, re-rooted at
 `texture\`, and ObjEdit has already `chdir`'d to its own folder. So ObjEdit loads
 `<ObjEdit>\texture\<name>` no matter what the .RRI says.
 
 That is the whole explanation:
-- the .RRI **does** honour the slot index (`LoadLib(..., i)`), so slot 1 is fine;
+- the .RRI **does** honour the slot index (it loads each library into its own slot), so slot 1 is fine;
 - `--absolute` cannot help and is pointless (harmless, since it is stripped);
 - the user's `OE_2\Texture\Normandy2.tlb` is a different REDUX edition covering only
   **71.4%** of M3's ids, while the game's own copy covers 95.2%. German models use

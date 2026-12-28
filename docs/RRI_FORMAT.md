@@ -15,7 +15,7 @@ uses" problem** - not just for models that happen to already ship with one. Trac
 `TObjectEditForm.SaveObject1Click` in ObjEdit's own Delphi source
 (`ObjEdit\OEMainUnit.pas`): every time a model is saved from ObjEdit (File > Save /
 Save As), it automatically writes a companion `.RRI` alongside the `.RRF`, built
-straight from `LibWin.GetLibName(i)` for every one of ObjEdit's own library slots - i.e.
+straight from the library name held in every one of ObjEdit's own library slots - i.e.
 it writes down exactly which real, currently-loaded libraries the editor itself is using
 at that moment, not a guess.
 
