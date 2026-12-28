@@ -6,6 +6,17 @@ but entries can go stale: the authoritative current state is the
 
 ---
 
+- [x] **FIXED 2026-12-28 (v0.62.0): where a face's crop starts.**
+  - In the file, `textureOfset` bits 16-30 hold one number: the 16px tile it starts at, counted along the rows of the entry (`y * tiles_per_row + x`).
+  - Older notes here say bits 16-23, or bits 24-30. **Both are wrong for the file.** Bits 24-31 are how the engine holds it in memory.
+  - The right rule was tried on 2026-08-13 and ruled out by mistake: bit 31 ("is textured") was left in the number.
+  - Proof: 98.9% of 335,385 stock faces with a start land inside their entry. A stock Panther D now shows its "711" and crosses,
+    as in ObjEdit.
+  - **"Write Face Crop From UV" was broken too.** It wrote a crop one pixel too big and left the old start behind. Now it snaps
+    to 16px and writes all three places. Checked in ObjEdit on a whole Panther.
+  - **"Detach" lost the start and the library slot.** Now it keeps both.
+  - Test: `tools/test_crop_origin.py` (8 checks, 5 of them fail on v0.61.0).
+
 - [x] **DONE 2026-08-13: headless DLL harness BUILT and working (`tools/headless_oracle/`, needs the 32-bit Python at K:\Python32). It already fixed the crop-origin bits. See
   [docs/HEADLESS_DLL_HARNESS_PLAN.md](docs/HEADLESS_DLL_HARNESS_PLAN.md).** User's idea
   (2026-08-13), feasibility checked and it is real.
@@ -36,10 +47,10 @@ but entries can go stale: the authoritative current state is the
   bottom of this file. Summary of what settled it:
 
   - Corner fields are origin+size, not four positions (v0.42.0).
-  - The crop origin is `textureOfset` bits 16-23, in 16px units (v0.43.0).
+  - The crop origin is in `textureOfset` bits 16-30, as one tile number (v0.62.0, see the top entry).
   - Palette index 0 is the transparent key, the index not the colour (v0.44.0).
   - A face's crop lives in THREE places and all must be written: corner fields,
-    `materialInfo` bits 8-15, `textureOfset` bits 24-30 (v0.60.0).
+    `materialInfo` bits 8-15, `textureOfset` bits 16-30 (v0.60.0, bits corrected in v0.62.0).
   - `v1` = the crop's top-LEFT, proven by the F orientation test (v0.61.0).
 
   The checkerboard experiment below is no longer needed for this question.
@@ -1058,7 +1069,7 @@ crop encodings agreeing, 0 overlapping faces, 0 unresolved, worst aspect mismatc
 
 - A face's crop lives in **three** places and all must be written: the corner fields
   (origin+size, NOT positions), `materialInfo` bits 8-15 (size in 16px units), and
-  `textureOfset` bits 24-30 (origin in 16px units). Writing only the corners leaves the
+  `textureOfset` bits 16-30 (origin as one tile number, corrected in v0.62.0). Writing only the corners leaves the
   renderer using a stale crop - that was the "disjointed line".
 - **`v1` = the crop's top-LEFT** (v2 top-right, v3 bottom-right, textureHalf bottom-left).
   `rrSetTexture()`'s write order suggests top-right; the HAL that draws disagrees.

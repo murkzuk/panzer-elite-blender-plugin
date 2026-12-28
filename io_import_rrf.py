@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Panzer Elite RRF Importer",
     "author": "Jeff",
-    "version": (0, 61, 0),
+    "version": (0, 62, 0),
     "blender": (3, 6, 0),
     "location": "File > Import > Panzer Elite Model (.rrf), File > Export > Panzer Elite Texture Atlas (.bmp), Edit Mode mesh context menu > PE: Detach Face From Shared Texture Cell / PE: Write Vertex Positions / PE: Delete Face(s)",
     "description": "Import Panzer Elite (1999) .RRF model files: geometry, part hierarchy, pivots, gameplay attribute tags, and (optionally) UVs/texture from a matching .TLB texture library. Export a repainted texture atlas back out for re-use in the game, detach individual faces from a shared texture cell onto their own independent copy, write repositioned vertices back to the model's own .RRF (same-topology geometry edits), and delete faces with a real write-back (resizes the part and shifts every later part's file offsets accordingly).",
@@ -145,6 +145,18 @@ def _corner_xy(raw_field):
     x = upper & 0xFF
     y = (upper >> 8) & 0xFF
     return x, y
+
+
+def crop_origin(texture_offset, entry_width):
+    """Where a face's crop starts inside its .TLB entry, as (x, y) in pixels.
+
+    textureOfset bits 16-30 hold ONE number: the 16px tile the crop starts at, counted along the
+    rows of the entry (y * tiles_per_row + x). Bit 31 is the "is textured" flag and must be masked
+    off first. Read from rrobjpex/Rrdwire.c (rrSetTextOfsetToPointer), and checked on 335,385
+    all-zero-corner stock faces with a non-zero start: 98.9% land inside their own entry."""
+    tiles = max(entry_width // 16, 1)
+    y, x = divmod((texture_offset >> 16) & 0x7FFF, tiles)
+    return x * 16, y * 16
 
 
 class RRFPart:
@@ -1240,6 +1252,14 @@ def resolve_texture_id(texture_id, slot_to_parts):
     return None, None
 
 
+def find_library_entry(library, texture_id):
+    """The entry of `library` that a face's texture id names, or None. Tries the id with the
+    32-library extension taken off first (see decode_texture_offset()), then the plain id."""
+    _upper, _slot, part_id = decode_texture_offset(texture_id)
+    by_id = {e.id: e for e in library.entries}
+    return by_id.get(part_id) or by_id.get(texture_id % TLB_MAX_PARTS)
+
+
 def find_atlas_image(tlb_filepath):
     base = os.path.splitext(tlb_filepath)[0]
     for suffix in ("_24.BMP", "_24.bmp", "_8.BMP", "_8.bmp"):
@@ -1909,43 +1929,14 @@ def _read_mesh_lod0(data, mesh_off):
             # FSizeX=(((materialInfo&0xf00)>>8)+1)*16, FSizeY=(((materialInfo&0xf000)>>12)+1)*16.
             crop_size_x = (((materialInfo & 0x0F00) >> 8) + 1) * 16
             crop_size_y = (((materialInfo & 0xF000) >> 12) + 1) * 16
-            # ...and where inside the entry that crop STARTS, in 16px units.
+            # ...and where inside the entry that crop STARTS. That needs the entry's width, so the
+            # raw field is carried along and crop_origin() reads it once the entry is known.
             #
-            # This used to read bits 16-23, citing rrUsedSelection()'s all-zero branch
-            #     StartX = ((TexInfo>>20)&0xf)*16;  StartY = ((TexInfo>>16)&0xf)*16;
-            # but that conflates two different packings. TexInfo there is the SELECTION
-            # QUERY word built by ObjEdit's UI, not the face's stored textureOfset. The
-            # stored field is written by rrSetTextureSelection() as
-            #     texture = rrTextLibPartIDHALStarts[i] | (orgY<<28) | (orgX<<24)
-            # and read back by rrGetSelection() as
-            #     xOfset = (textureOfset>>24)&0xf;  yOfset = (textureOfset>>28)&0xf
-            # i.e. bits 24-27 and 28-31 - confirmed live against the real engine, by
-            # calling rrGetMaterialSelection() through rrobjx5.dll on a loaded model and
-            # matching its answer to the file bytes (tools/headless_oracle).
-            #
-            # Bit 31 is the "is textured" flag, so only bits 28-30 carry Y - the engine's
-            # own >>28 & 0xf swallows the flag and reports a bogus yOfset of 8 on every
-            # textured face, which is harmless there but must not be copied here.
-            #
-            # Measured on models with a real .RRI (10,614 all-zero-corner faces): the old
-            # bits-16-23 reading invented a non-zero origin on 51.3% of faces and put the
-            # crop inside its own TLB entry only 74.7% of the time; this reading fits
-            # 99.9%. Bits 16-23 are in fact high bits of the texture id, not an origin.
-            crop_start_x = ((textureOfset >> 24) & 0xF) * 16
-            crop_start_y = ((textureOfset >> 28) & 0x7) * 16
-            # textureOfset bits 16-31 also carry a per-face value (spread 0..24 on real
-            # models, not a 2-bit flag). rrSetTextureSelection() has a commented-out
-            # original that reads it as a LINEAR TILE INDEX into the entry:
-            #     ofset  = (orgTexture>>16)&0xffff;
-            #     xOfset = ofset/(rrTextLibPartSizeX[i]>>4);
-            #     yOfset = ofset%(rrTextLibPartSizeX[i]>>4);
-            # TESTED AND DISPROVED (2026-08-13): decoding it that way, in either axis
-            # order, is far worse than leaving the origin at (0,0) - road wheels and hull
-            # markings vanish entirely. The engine comments it out as "error with chris
-            # tracks", so the shipped renderer does not use it either. Parsed and carried
-            # here so the value is available, but deliberately NOT applied.
-            crop_tile_index = (textureOfset >> 16) & 0xFFFF
-            face_crop_size.append((crop_size_x, crop_size_y, crop_start_x, crop_start_y, crop_tile_index))
+            # Until v0.62.0 this read x from bits 24-27 and y from bits 28-30. That is how the
+            # engine holds it in MEMORY, after loading, and not how the file stores it: on disk it
+            # gave (0, 0) for every stock face. The right reading had been tried on 2026-08-13 and
+            # ruled out, because the "is textured" flag (bit 31) was left in the number.
+            face_crop_size.append((crop_size_x, crop_size_y, textureOfset))
         else:
             face_texture_id.append(None)
             face_uv_corners.append(None)
@@ -2106,12 +2097,13 @@ def read_face_corners(data, part_index, lod, face_index):
 
 
 def patch_face_crop_fields(data, part_index, lod, face_index, size_x, size_y,
-                           origin_x=0, origin_y=0):
+                           origin_x=0, origin_y=0, entry_width=None):
     """Writes the crop into materialInfo and textureOfset, matching rrSetTexture().
 
     materialInfo bits 8-11 = (size_x/16)-1, bits 12-15 = (size_y/16)-1
-    textureOfset bits 24-27 = origin_x/16, bits 28-30 = origin_y/16 (bit 31 stays the
-    "is textured" flag).
+    textureOfset bits 16-30 = the 16px tile the crop starts at, counted along the rows of the
+    entry, so a crop that does not start at (0, 0) needs entry_width. See crop_origin().
+    (bit 31 stays the "is textured" flag).
 
     Sizes and origins must be multiples of 16 - this encoding has no finer granularity.
     Writing only the corner fields and leaving these stale is what made a painted line
@@ -2125,9 +2117,12 @@ def patch_face_crop_fields(data, part_index, lod, face_index, size_x, size_y,
     materialInfo = (materialInfo & 0xFFFF00FF) | (nx << 8) | (ny << 12)
     struct.pack_into("<I", data, off + 20, materialInfo)
 
-    ox = max(0, min(15, int(origin_x) // 16))
-    oy = max(0, min(7, int(origin_y) // 16))
-    textureOfset = (textureOfset & 0x80FFFFFF) | (ox << 24) | (oy << 28)
+    if (origin_x or origin_y) and not entry_width:
+        raise ValueError("a crop that does not start at (0, 0) needs entry_width")
+    tile = (int(origin_y) // 16) * ((entry_width or 16) // 16) + int(origin_x) // 16
+    if not 0 <= tile < 0x8000:
+        raise ValueError(f"crop start {(origin_x, origin_y)} does not fit in the file")
+    textureOfset = (textureOfset & 0x8000FFFF) | (tile << 16)
     struct.pack_into("<I", data, off + 12, textureOfset)
 
 
@@ -3284,13 +3279,11 @@ def build_blender_objects(parts, collection, root_name, slot_sources=None, rrf_f
                         # sub-tile of it, not the whole thing every time).
                         if all(c == (0, 0) for c in corners):
                             # Crop rectangle for a face with no explicit corners: origin
-                            # from textureOfset bits 16-23, size from materialInfo -
-                            # exactly rrUsedSelection()'s own all-zero branch. The origin
-                            # was previously assumed (0, 0), which is why faces sharing a
-                            # large entry all sampled its top-left corner.
+                            # from textureOfset (see crop_origin()), size from materialInfo.
                             crop = part.face_crop_size[poly.index]
                             if crop:
-                                crop_w, crop_h, start_x, start_y = crop[:4]
+                                crop_w, crop_h = crop[:2]
+                                start_x, start_y = crop_origin(crop[2], sizeX)
                             else:
                                 crop_w, crop_h, start_x, start_y = sizeX, sizeY, 0, 0
                             start_x = min(start_x, max(sizeX - 1, 0))
@@ -4268,8 +4261,7 @@ class MESH_OT_pe_detach_face_texture(bpy.types.Operator):
                     continue
                 tlb_cache[tlb_filepath] = library
 
-            old_entry_id = old_texture_id % TLB_MAX_PARTS
-            old_entry = next((e for e in library.entries if e.id == old_entry_id), None)
+            old_entry = find_library_entry(library, old_texture_id)
             if old_entry is None:
                 self.report({"WARNING"}, f"Face {face_index}: texture id {old_texture_id} doesn't resolve to any entry in {tlb_filepath} - skipped")
                 skipped_count += 1
@@ -4291,7 +4283,10 @@ class MESH_OT_pe_detach_face_texture(bpy.types.Operator):
 
             _copy_atlas_region(image, old_entry.posX, old_entry.posY, new_posX, new_posY, old_entry.sizeX, old_entry.sizeY)
 
-            patch_face_texture_id(rrf_data, part_index, 0, face_index, new_id)
+            # Same library slot, and the same crop start: the whole cell was copied, so the crop
+            # sits in the same place inside the new one. Only the part number changes.
+            stored_id = new_id + (old_texture_id & 0xFFF) - old_entry.id
+            patch_face_texture_id(rrf_data, part_index, 0, face_index, (old_texture_id & 0x7FFFF000) | stored_id)
 
             # Only this face's UV needs shifting to the new cell - the pixel offsets
             # *within* the cell (what the corners actually encode, see RRF_FORMAT.md)
@@ -4322,6 +4317,14 @@ class MESH_OT_pe_detach_face_texture(bpy.types.Operator):
         return {"CANCELLED"}
 
 
+def _snap_to_tiles(low, high, entry_size):
+    """A span in pixels, moved to the nearest 16px lines: at least one tile, and inside the entry."""
+    tiles = max(entry_size // ATLAS_TILE_SIZE, 1)
+    start = max(0, min(tiles - 1, round(low / ATLAS_TILE_SIZE)))
+    end = max(start + 1, min(tiles, round(high / ATLAS_TILE_SIZE)))
+    return start * ATLAS_TILE_SIZE, end * ATLAS_TILE_SIZE
+
+
 class MESH_OT_pe_set_face_crop(bpy.types.Operator):
     """Writes the selected face(s)' *current* Blender UV position back into the .RRF as
     real per-face crop corners (patch_face_corners()), instead of the all-zero "use the
@@ -4330,6 +4333,8 @@ class MESH_OT_pe_set_face_crop(bpy.types.Operator):
     crop back to the file - the write-side counterpart to how the importer builds UVs
     from corners in the first place (build_blender_objects()'s atlas_x/atlas_y <-> u/v
     transform, inverted here).
+
+    The crop snaps to the nearest 16 pixels: the file has no finer grid.
 
     Only repositions the crop *within* the face's already-assigned .TLB entry - it does
     not reassign which entry/library a face uses (see MESH_OT_pe_detach_face_texture for
@@ -4414,8 +4419,7 @@ class MESH_OT_pe_set_face_crop(bpy.types.Operator):
                     continue
                 tlb_cache[tlb_filepath] = library
 
-            entry_id = texture_id % TLB_MAX_PARTS
-            entry = next((e for e in library.entries if e.id == entry_id), None)
+            entry = find_library_entry(library, texture_id)
             if entry is None:
                 self.report({"WARNING"}, f"Face {face_index}: texture id {texture_id} doesn't resolve to any entry in {tlb_filepath} - skipped")
                 skipped_count += 1
@@ -4430,10 +4434,16 @@ class MESH_OT_pe_set_face_crop(bpy.types.Operator):
                 atlas_y = (1.0 - v) * ATLAS_HEIGHT
                 lx = atlas_x - entry.posX * ATLAS_TILE_SIZE
                 ly = atlas_y - entry.posY * ATLAS_TILE_SIZE
-                xs.append(max(0, min(255, round(lx))))
-                ys.append(max(0, min(255, round(ly))))
+                xs.append(lx)
+                ys.append(ly)
 
-            patch_face_corners(rrf_data, part_index, 0, face_index, min(xs), min(ys), max(xs), max(ys))
+            # The file can only hold crops on a 16px grid, and every stock face is on it, so snap.
+            # Written to all three places the crop lives in: writing only the corners left the old
+            # start and size behind (until v0.62.0).
+            x0, x1 = _snap_to_tiles(min(xs), max(xs), entry.sizeX)
+            y0, y1 = _snap_to_tiles(min(ys), max(ys), entry.sizeY)
+            patch_face_corners(rrf_data, part_index, 0, face_index, x0, y0, x1 - 1, y1 - 1)
+            patch_face_crop_fields(rrf_data, part_index, 0, face_index, x1 - x0, y1 - y0, x0, y0, entry.sizeX)
             updated_count += 1
 
         if updated_count:
