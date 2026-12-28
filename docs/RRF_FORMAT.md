@@ -261,6 +261,10 @@ the real id is `id-2048`.
 
 ### The all-zero-corner case is the normal case, and it needs BOTH halves
 
+> **Corrected 2026-12-28 (v0.62.0).** Where the crop starts: `textureOfset` bits 16-30 hold one number: the 16px tile it starts at, counted along the rows of the entry (`y * tiles_per_row + x`). Mask off bit 31 first.
+> See `crop_origin()`. The bit positions in the C snippet below describe ObjEdit's query word, not the file, and the
+> "UNRESOLVED" section after it was written before this was known.
+
 Essentially every real face stores `(0,0)` in all four corner fields - a real Italy
 Tiger has **4,785 of 4,785** faces like that. Such a face's crop rectangle comes from
 `rrUsedSelection()`'s own fallback branch:

@@ -183,8 +183,11 @@ xOfset = (textureOfset>>24)&0xf;
 yOfset = (textureOfset>>28)&0xf;
 ```
 
-so the crop origin is at **bits 24-27 (X) and 28-31 (Y)**, in 16px units - *not* bits
-16-23. Bits 16-23 are high bits of the texture id.
+so **in memory** the crop origin is at bits 24-27 (X) and 28-31 (Y), in 16px units.
+
+> **Corrected 2026-12-28 (v0.62.0): the FILE is different.** On disk `textureOfset` bits 16-30 hold one number: the 16px tile it starts at, counted along the rows of the entry (`y * tiles_per_row + x`).
+> The engine turns that into the form above when it loads the model (`rrSetTextOfsetToPointer`, Rrdwire.c). So the table below
+> only shows that bits 24-30 are always 0 on disk, which is why that reading "fits". The caveat under it was right to be wary.
 
 **Bit 31 is the "is textured" flag**, so only bits 28-30 actually carry Y. The engine's
 own `>>28 & 0xf` swallows that flag and reports a bogus `yOfset` of 8 for every textured
@@ -305,7 +308,8 @@ order *is* the orientation.
   0-1), `MAT_TEXTRUE_MASK` (bits 2-3, values NO=0 / NORMAL=8), `MAT_QUAD` (16),
   `MAT_TWOSIDE` (32). Bits 6-7 are **0 on all 396 faces**. `textureHalf` upper 16 is 0 on
   all 396.
-- **textureOfset bits 16-31 as a linear tile index**, per rrSetTextureSelection()'s own
+- **(WRONG, see the correction of 2026-12-28 above: this is the right reading. Bit 31 had been left in the number.)**
+  **textureOfset bits 16-31 as a linear tile index**, per rrSetTextureSelection()'s own
   commented-out original (`ofset/(sizeX>>4)`, `ofset%(sizeX>>4)`). Tried in both axis
   orders: **far worse** than origin (0,0) - road wheels and hull markings vanish. The
   engine comments it out as "error with chris tracks", so the shipped renderer does not
